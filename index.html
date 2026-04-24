@@ -1,0 +1,942 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ASM Design Status Report</title>
+<style>
+  :root {
+    --navy:     #073763;
+    --navy2:    #1a4a82;
+    --orange:   #E85D04;
+    --green:    #16a34a;
+    --green-bg: #dcfce7;
+    --amber:    #d97706;
+    --amber-bg: #fef3c7;
+    --red:      #dc2626;
+    --red-bg:   #fee2e2;
+    --grey:     #6b7280;
+    --grey-bg:  #f3f4f6;
+    --border:   #e5e7eb;
+    --white:    #ffffff;
+    --bg:       #f0f4f8;
+    --text:     #111827;
+    --text2:    #4b5563;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+         background: var(--bg); color: var(--text); font-size: 14px; }
+
+  /* Header */
+  .header {
+    background: var(--navy);
+    color: var(--white);
+    padding: 18px 32px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .header-left h1 { font-size: 24px; font-weight: 700; letter-spacing: .3px; }
+  .header-left p  { font-size: 13px; color: #93c5fd; margin-top: 4px; }
+  .header-right   { font-size: 13px; color: #93c5fd; text-align: right; line-height: 1.7; }
+  .header-right strong { color: #fff; }
+
+  /* ── Summary panel ── */
+  .summary-panel {
+    display: flex; gap: 16px; padding: 20px 32px 16px; align-items: flex-start;
+  }
+
+  /* Left: Active + Completed */
+  .summary-left {
+    display: flex; flex-direction: column; gap: 10px; flex-shrink: 0;
+  }
+  .card-active {
+    background: var(--white);
+    border-radius: 10px;
+    padding: 16px 22px 14px;
+    box-shadow: 0 1px 4px rgba(0,0,0,.08);
+    border-left: 4px solid var(--navy);
+    min-width: 200px;
+  }
+  .card-active .ca-label { font-size: 12px; font-weight: 700; color: var(--text2);
+                           text-transform: uppercase; letter-spacing: .6px; }
+  .card-active .ca-num   { font-size: 52px; font-weight: 800; color: var(--navy);
+                           line-height: 1.1; margin: 4px 0 12px; }
+  .card-active .ca-sub   { display: flex; gap: 16px; }
+  .ca-sub-item { display: flex; flex-direction: column; }
+  .ca-sub-num  { font-size: 26px; font-weight: 700; line-height: 1; }
+  .ca-sub-lbl  { font-size: 12px; font-weight: 600; text-transform: uppercase;
+                 letter-spacing: .5px; margin-top: 3px; }
+  .ca-ontrack .ca-sub-num { color: var(--green); }
+  .ca-ontrack .ca-sub-lbl { color: var(--green); }
+  .ca-atrisk  .ca-sub-num { color: var(--amber); }
+  .ca-atrisk  .ca-sub-lbl { color: var(--amber); }
+
+  .card-completed {
+    background: var(--white);
+    border-radius: 10px;
+    padding: 11px 22px;
+    box-shadow: 0 1px 4px rgba(0,0,0,.08);
+    border-left: 4px solid var(--grey);
+    display: flex; align-items: center; gap: 12px;
+  }
+  .cc-num   { font-size: 32px; font-weight: 700; color: var(--grey); }
+  .cc-label { font-size: 12px; font-weight: 700; color: var(--grey);
+              text-transform: uppercase; letter-spacing: .6px; }
+
+  /* Right: Milestone pipeline – vertical bars, left→right */
+  .card-pipeline {
+    background: var(--white);
+    border-radius: 10px;
+    padding: 16px 22px 14px;
+    box-shadow: 0 1px 4px rgba(0,0,0,.08);
+    flex: 1; min-width: 0;
+  }
+  .cp-header {
+    font-size: 12px; font-weight: 700; color: var(--text2);
+    text-transform: uppercase; letter-spacing: .6px;
+    margin-bottom: 14px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .cp-focus-tag {
+    display: inline-flex; align-items: center; gap: 5px;
+    background: #fff7ed; border: 1px solid #fdba74;
+    border-radius: 5px; padding: 3px 10px;
+    font-size: 9px; color: var(--orange); font-weight: 700;
+    text-transform: uppercase; letter-spacing: .4px; white-space: nowrap;
+  }
+  .cp-chart { display: flex; gap: 3px; align-items: flex-end; }
+  .cp-stage {
+    flex: 1; min-width: 0;
+    display: flex; flex-direction: column; align-items: center;
+    cursor: default; position: relative;
+    border-radius: 5px 5px 0 0; padding: 4px 1px 0;
+  }
+  .cp-stage.key-stage {
+    background: linear-gradient(180deg, #fff7ed 0%, #fffbf7 100%);
+    outline: 1px solid #fed7aa; outline-offset: -1px;
+  }
+  .cp-count {
+    font-size: 10px; font-weight: 700; color: var(--navy2);
+    min-height: 16px; line-height: 16px; text-align: center;
+  }
+  .cp-count.zero { color: #d1d5db; }
+  .cp-count.key  { font-size: 14px; color: var(--orange); min-height: 20px; line-height: 20px; }
+  .cp-bar-area { width: 100%; height: 52px; display: flex; align-items: flex-end; justify-content: center; }
+  .cp-bar {
+    width: 68%; border-radius: 3px 3px 0 0; min-height: 3px;
+    background: #93c5fd; transition: background .15s;
+  }
+  .cp-bar.zero { background: #f1f5f9; }
+  .cp-bar.key  { background: linear-gradient(180deg, #fb923c 0%, var(--orange) 100%); }
+  .cp-baseline { height: 2px; width: 100%; background: #e2e8f0; flex-shrink: 0; }
+  .cp-name-area {
+    height: 72px; padding-top: 5px; width: 100%; overflow: visible;
+    display: flex; justify-content: center; align-items: flex-start;
+  }
+  .cp-name {
+    font-size: 9.5px; color: #94a3b8; text-align: center;
+    white-space: normal; word-break: normal; hyphens: auto;
+    line-height: 1.4; letter-spacing: .1px; width: 100%;
+  }
+  .cp-name.key { color: var(--orange); font-weight: 700; }
+  .cp-stage:hover .cp-bar:not(.zero) { background: var(--navy); }
+  .cp-stage:hover .cp-count { color: var(--navy); }
+  .cp-stage:hover .cp-name  { color: var(--navy2); font-weight: 600; }
+  .cp-stage:hover::after {
+    content: attr(data-tip);
+    position: absolute; bottom: calc(100% + 5px); left: 50%; transform: translateX(-50%);
+    background: #1e293b; color: #fff; font-size: 10px; padding: 5px 9px;
+    border-radius: 5px; white-space: nowrap; z-index: 99; pointer-events: none;
+    box-shadow: 0 2px 8px rgba(0,0,0,.25);
+  }
+
+  /* Key Focus Stage project details */
+  .keystage-section { padding: 0 32px 20px; }
+  .ks-groups { display: flex; flex-direction: column; gap: 16px; }
+  .ks-group-hdr {
+    display: flex; align-items: center; gap: 8px; margin-bottom: 8px;
+  }
+  .ks-label {
+    background: var(--orange); color: #fff; border-radius: 5px;
+    padding: 2px 9px; font-size: 10px; font-weight: 700; letter-spacing: .3px;
+  }
+  .ks-full {
+    font-size: 11px; font-weight: 600; color: var(--text);
+  }
+  .ks-n {
+    background: #fff7ed; color: var(--orange); border: 1px solid #fdba74;
+    border-radius: 99px; padding: 1px 8px; font-size: 10px; font-weight: 700;
+  }
+  .ks-cards { display: flex; gap: 10px; flex-wrap: wrap; }
+  .ks-card {
+    background: var(--white); border: 1px solid #bfdbfe;
+    border-left: 4px solid var(--navy2); border-radius: 8px;
+    padding: 11px 15px; flex: 1; min-width: 200px; max-width: 320px;
+  }
+  .ks-card .c-mkt  { font-size: 10px; font-weight: 700; color: var(--navy2); text-transform: uppercase; }
+  .ks-card .c-proj { font-size: 13px; font-weight: 600; margin: 2px 0 5px; color: var(--text); }
+  .ks-card .c-note { font-size: 11px; color: var(--text2); line-height: 1.6; }
+  .ks-highlight {
+    margin-top: 7px; padding-top: 7px;
+    border-top: 1px solid #e0e7ff;
+    font-size: 11px; color: var(--text2); line-height: 1.5;
+    font-style: italic;
+  }
+  .ks-note {
+    background: #fff7ed; border: 1px solid #fdba74; border-radius: 5px;
+    padding: 2px 10px; font-size: 10px; font-weight: 600; color: var(--orange);
+    white-space: nowrap;
+  }
+  .ks-empty {
+    font-size: 11px; color: #94a3b8; font-style: italic; padding: 8px 4px;
+  }
+
+  /* N/A count boxes in people-row */
+  .na-box {
+    display: inline-flex; flex-direction: column; align-items: center;
+    background: #f9fafb; border: 1px solid #e5e7eb;
+    border-left: 3px solid #9ca3af; border-radius: 7px;
+    padding: 6px 12px 7px; cursor: pointer; min-width: 52px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.04);
+    transition: box-shadow .15s, border-left-color .15s;
+  }
+  .na-box:hover { box-shadow: 0 2px 7px rgba(0,0,0,.10); border-left-color: var(--grey); }
+  .na-box .na-cnt { font-size: 24px; font-weight: 800; color: var(--grey); line-height: 1; }
+  .na-box .na-lbl { font-size: 12px; font-weight: 500; color: #9ca3af; margin-top: 4px;
+                    white-space: nowrap; }
+
+  /* Key Focus compact boxes — equal size with people boxes */
+  .ks-box {
+    flex: 1; min-width: 0;
+    background: var(--white); border: 1px solid var(--border);
+    border-left: 4px solid var(--navy2); border-radius: 8px;
+    padding: 18px 20px; cursor: pointer;
+    transition: box-shadow .15s, border-color .15s;
+  }
+  .ks-box:hover { box-shadow: 0 2px 8px rgba(0,0,0,.1); border-left-color: var(--orange); }
+  .ks-box.active { border-left-color: var(--orange); background: #fff7ed; }
+  .ks-box-top { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .ks-box-cnt { margin-left: auto; font-size: 34px; font-weight: 800; color: var(--navy); line-height: 1; }
+  .ks-box-cnt.zero { color: #d1d5db; font-size: 28px; }
+  .ks-box-name { font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 7px; }
+  .ks-box-projs { font-size: 12px; color: var(--text2); line-height: 1.7; }
+  .ks-box-arrow { font-size: 11px; color: #9ca3af; text-align: right; margin-top: 8px; }
+  .ks-box.active .ks-box-arrow { color: var(--orange); }
+
+  /* Expandable detail panel */
+  .ks-detail-panel {
+    margin-top: 10px; padding: 14px 16px;
+    background: #fff7ed; border: 1px solid #fdba74;
+    border-radius: 8px;
+  }
+  .ks-detail-hdr {
+    display: flex; align-items: center; gap: 8px; margin-bottom: 10px;
+  }
+  @keyframes ksFadeIn {
+    from { opacity: 0; transform: translateY(-6px); }
+    to   { opacity: 1; transform: none; }
+  }
+  .ks-detail-panel.open { animation: ksFadeIn .18s ease; }
+
+  /* At-Risk banner */
+  .atrisk-section { padding: 4px 32px 20px; }
+  .section-label  { font-size: 13px; font-weight: 700; color: var(--navy); text-transform: uppercase;
+                    letter-spacing: .8px; margin-bottom: 8px; }
+  .atrisk-cards   { display: flex; gap: 12px; flex-wrap: wrap; }
+  .atrisk-card {
+    background: var(--white);
+    border: 1px solid #fcd34d;
+    border-left: 4px solid var(--amber);
+    border-radius: 8px;
+    padding: 12px 16px;
+    flex: 1; min-width: 220px; max-width: 360px;
+  }
+  .atrisk-card .c-mkt  { font-size: 10px; font-weight: 700; color: var(--amber); text-transform: uppercase; }
+  .atrisk-card .c-proj { font-size: 13px; font-weight: 600; margin: 2px 0 4px; }
+  .atrisk-card .c-note { font-size: 11px; color: var(--text2); line-height: 1.4; }
+
+  /* Filters */
+  .filters {
+    display: flex; gap: 10px; padding: 4px 32px 14px;
+    flex-wrap: wrap; align-items: center;
+  }
+  .filter-group { display: flex; align-items: center; gap: 5px; }
+  .filter-group label { font-size: 11px; color: var(--text2); font-weight: 600; white-space: nowrap; }
+  .filters select, .filters input {
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 5px 10px; font-size: 12px; background: var(--white);
+    color: var(--text); cursor: pointer; outline: none;
+  }
+  .filters select:focus, .filters input:focus { border-color: var(--navy2); }
+  .btn-reset {
+    background: var(--grey-bg); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 12px; font-size: 12px;
+    cursor: pointer; color: var(--text2);
+  }
+  .btn-reset:hover { background: var(--border); }
+
+  /* Legend */
+  .legend { display: flex; gap: 14px; padding: 0 32px 10px; align-items: center; flex-wrap: wrap; }
+  .legend-item { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text2); }
+  .legend-dot  { width: 12px; height: 12px; border-radius: 2px; flex-shrink: 0; }
+
+  /* Row count */
+  .row-count { padding: 0 32px 8px; font-size: 11px; color: var(--text2); }
+
+  /* Table */
+  .table-wrap { padding: 0 32px 32px; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; background: var(--white);
+          border-radius: 8px; overflow: hidden; box-shadow: 0 1px 4px rgba(0,0,0,.07); }
+  thead tr { background: var(--navy); color: var(--white); }
+  thead th { padding: 10px 12px; text-align: left; font-size: 13px; font-weight: 600;
+             white-space: nowrap; }
+  tbody tr { border-bottom: 1px solid var(--border); transition: background .1s; }
+  tbody tr:hover { background: #f8faff; }
+  tbody tr.cat-row { background: var(--navy); color: var(--white); }
+  tbody tr.cat-row td { padding: 6px 12px; font-size: 12px; font-weight: 700;
+                        letter-spacing: .8px; text-transform: uppercase; }
+  tbody tr.completed-row { opacity: .55; }
+  td { padding: 9px 12px; vertical-align: middle; font-size: 13px; }
+
+  /* Badges */
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 99px;
+           font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; white-space: nowrap; }
+  .b-ontrack  { background: var(--green-bg); color: var(--green); }
+  .b-atrisk   { background: var(--amber-bg); color: var(--amber); }
+  .b-canceled { background: var(--red-bg);   color: var(--red);   }
+  .b-default  { background: var(--grey-bg);  color: var(--grey);  }
+
+  /* Market chip */
+  .mkt { display: inline-block; background: var(--navy); color: var(--white);
+         font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 4px; letter-spacing: .5px; }
+
+  /* Milestone grouped layout — dots on top, phase label below */
+  .ms-groups-row {
+    display: flex; align-items: stretch; gap: 0;
+  }
+  .ms-group {
+    display: flex; flex-direction: column; align-items: center; gap: 5px;
+  }
+  .ms-g-dots { display: flex; gap: 3px; }
+  .ms-g-lbl {
+    font-size: 9px; color: #94a3b8; text-align: center;
+    white-space: normal; word-break: break-word;
+    max-width: 82px; line-height: 1.3; padding: 0 2px;
+  }
+  /* Dashed vertical separator between groups */
+  .ms-group-sep {
+    width: 0; flex-shrink: 0; align-self: stretch;
+    border-left: 2px dashed #94a3b8;
+    margin: 0 10px;
+    opacity: .9;
+  }
+  /* Individual dot */
+  .ms { width: 14px; height: 14px; border-radius: 3px; display: inline-block;
+        cursor: default; position: relative; flex-shrink: 0; }
+  .ms-done        { background: #4ade80; }
+  .ms-in-progress { background: #fbbf24; }
+  .ms-not-started { background: #e5e7eb; }
+  .ms-canceled    { background: #f87171; }
+  .ms:hover::after {
+    content: attr(data-tip);
+    position: absolute; bottom: 120%; left: 50%; transform: translateX(-50%);
+    background: #1f2937; color: #fff; font-size: 10px; padding: 3px 7px;
+    border-radius: 4px; white-space: nowrap; z-index: 99; pointer-events: none;
+  }
+
+  /* Three-phase progress bar (in project name cell) */
+  .tri-bar { display: flex; gap: 2px; height: 5px; margin-top: 6px; width: 100%; }
+  .tri-seg { height: 100%; border-radius: 2px; overflow: hidden; background: #e5e7eb; }
+  .tri-seg.seg-c { flex: 5; }   /* Concept Detail */
+  .tri-seg.seg-d { flex: 5; }   /* Detail Design  */
+  .tri-seg.seg-k { flex: 4; }   /* Contract Drawing */
+  .tri-fill { height: 100%; border-radius: 2px; }
+  .seg-c .tri-fill { background: #3b82f6; }   /* blue      */
+  .seg-d .tri-fill { background: #b45309; }   /* brown-red */
+  .seg-k .tri-fill { background: #7c3aed; }   /* purple    */
+
+  .hl-cell { max-width: 200px; color: var(--text2); font-size: 11px; line-height: 1.4; }
+
+  /* Keystage section — all 5 boxes in one equal-width row */
+  .ks-titles-row {
+    display: flex; gap: 12px; margin-bottom: 10px; align-items: baseline;
+  }
+  .ks-grp-lbl {
+    font-size: 13px; font-weight: 700; color: var(--navy);
+    text-transform: uppercase; letter-spacing: .7px;
+  }
+  .ks-grp-lbl-ks  { flex: 3; }
+  .ks-grp-lbl-pa  { flex: 2; }
+  .ks-all-row {
+    display: flex; gap: 12px; align-items: stretch;
+  }
+  /* ks-box-row collapses so its children join ks-all-row directly */
+  .ks-box-row { display: contents; }
+  /* PIC / Vendor boxes — identical sizing to .ks-box */
+  .people-box {
+    flex: 1; min-width: 0;
+    background: var(--white); border: 1px solid var(--border);
+    border-left: 4px solid #94a3b8; border-radius: 8px;
+    padding: 18px 20px;
+    box-shadow: 0 1px 4px rgba(0,0,0,.07);
+  }
+  .pb-label {
+    font-size: 11px; font-weight: 700; color: var(--text2);
+    text-transform: uppercase; letter-spacing: .6px; margin-bottom: 12px;
+  }
+  .pb-chips {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start;
+  }
+  .pr-chip {
+    display: inline-flex; flex-direction: column; align-items: center;
+    background: var(--white); border: 1px solid var(--border);
+    border-left: 3px solid var(--navy2); border-radius: 7px;
+    padding: 6px 12px 7px; cursor: pointer; min-width: 52px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.06);
+    transition: box-shadow .15s, border-left-color .15s;
+  }
+  .pr-chip:hover { box-shadow: 0 2px 7px rgba(0,0,0,.11); border-left-color: var(--orange); }
+  .pr-chip .chip-cnt  { font-size: 24px; font-weight: 800; color: var(--navy); line-height: 1; }
+  .pr-chip .chip-name { font-size: 12px; color: var(--text2); margin-top: 4px;
+                        font-weight: 500; text-align: center; white-space: nowrap; }
+
+  /* Milestone column header with phase labels */
+  .ms-th { vertical-align: bottom; padding-bottom: 8px !important; }
+  .ms-phase-hdr { display: flex; align-items: flex-start; margin-top: 6px; }
+  .ms-ph-lbl {
+    font-size: 9.5px; font-weight: 700; color: #93c5fd;
+    text-align: center; white-space: normal; word-break: break-word;
+    line-height: 1.35; flex-shrink: 0;
+  }
+  .ms-ph-sep { flex-shrink: 0; } /* gap spacer matching ms-group-sep margins */
+
+  /* Row highlight on jump-to */
+  @keyframes rowPulse {
+    0%   { background: #fef3c7; }
+    30%  { background: #fde68a; }
+    100% { background: #fef9e7; }
+  }
+  tr.row-highlight { animation: rowPulse 3s ease forwards; outline: 2px solid var(--amber); }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="header-left">
+    <h1>ASM Design Status Report <a href="https://docs.google.com/spreadsheets/d/18PPKZENipUD-dJJ76UrVIeKsiD5gZJA0adoVO-Eo2iw/edit?gid=1970929333#gid=1970929333" target="_blank" style="font-size:13px;font-weight:600;color:#93c5fd;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);border-radius:6px;padding:3px 10px;margin-left:12px;text-decoration:none;vertical-align:middle;letter-spacing:.3px">&#128196; Raw Data</a></h1>
+    <p>RegSPX &middot; Automation &amp; Smart Machinery &middot; Design Tracker</p>
+  </div>
+  <div class="header-right">
+    Generated <strong id="gen-date"></strong><br>
+    <span id="gen-mkts" style="font-size:10px"></span>
+  </div>
+</div>
+
+<div class="summary-panel">
+
+  <!-- Left: Active + Completed -->
+  <div class="summary-left">
+    <div class="card-active">
+      <div class="ca-label">Active Projects</div>
+      <div class="ca-num" id="kpi-total">&ndash;</div>
+      <div class="ca-sub">
+        <div class="ca-sub-item ca-ontrack">
+          <span class="ca-sub-num" id="kpi-ontrack">&ndash;</span>
+          <span class="ca-sub-lbl">On Track</span>
+        </div>
+        <div style="width:1px;background:var(--border);margin:0 2px;align-self:stretch"></div>
+        <div class="ca-sub-item ca-atrisk">
+          <span class="ca-sub-num" id="kpi-atrisk">&ndash;</span>
+          <span class="ca-sub-lbl">At Risk</span>
+        </div>
+      </div>
+    </div>
+    <div class="card-completed">
+      <div class="cc-num" id="kpi-completed">&ndash;</div>
+      <div class="cc-label">Completed</div>
+    </div>
+  </div>
+
+  <!-- Right: Milestone pipeline -->
+  <div class="card-pipeline">
+    <div class="cp-header">
+      <span>Milestone Pipeline &mdash; Projects In-Progress per Stage</span>
+      <span class="cp-focus-tag">&#9733; Key Focus &nbsp; DD-Reg &middot; RFQ &middot; Appr</span>
+    </div>
+    <div class="cp-chart" id="pipeline-stages"></div>
+  </div>
+
+</div>
+
+<!-- Key Focus Stage + Project Arrangement -->
+<div class="keystage-section" id="keystage-section">
+  <!-- Group title row: proportional to 3 KS boxes + 2 people boxes -->
+  <div class="ks-titles-row">
+    <div class="ks-grp-lbl ks-grp-lbl-ks">&#9733; Key Focus Stage Projects</div>
+    <div class="ks-grp-lbl ks-grp-lbl-pa">Project Arrangement</div>
+  </div>
+  <!-- Single flex row — all 5 boxes equal width -->
+  <div class="ks-all-row">
+    <div class="ks-box-row" id="ks-box-row"></div><!-- JS appends 3 KS boxes here; display:contents makes them direct flex children -->
+    <div class="people-box">
+      <div class="pb-label">Reg PIC</div>
+      <div class="pb-chips">
+        <span id="pic-chips" style="display:contents"></span>
+        <span class="na-box" id="na-pic-box" title="Click to show projects with no Reg PIC assigned" onclick="filterNA('pic')">
+          <span class="na-cnt" id="na-pic-cnt">0</span>
+          <span class="na-lbl">No PIC</span>
+        </span>
+      </div>
+    </div>
+    <div class="people-box">
+      <div class="pb-label">Vendor</div>
+      <div class="pb-chips">
+        <span id="vendor-chips" style="display:contents"></span>
+        <span class="na-box" id="na-vend-box" title="Click to show projects with no Vendor assigned" onclick="filterNA('vendor')">
+          <span class="na-cnt" id="na-vend-cnt">0</span>
+          <span class="na-lbl">No assigned vendor yet</span>
+        </span>
+      </div>
+    </div>
+  </div>
+  <div class="ks-detail-panel" id="ks-detail-panel" style="display:none"></div>
+</div>
+
+<div class="atrisk-section" id="atrisk-section">
+  <div class="section-label">&#9888; At-Risk Projects</div>
+  <div class="atrisk-cards" id="atrisk-cards"></div>
+</div>
+
+<div class="filters">
+  <div class="filter-group"><label>Market</label>
+    <select id="f-market"><option value="">All</option></select></div>
+  <div class="filter-group"><label>Category</label>
+    <select id="f-category"><option value="">All</option></select></div>
+  <div class="filter-group"><label>Status</label>
+    <select id="f-status">
+      <option value="">All</option>
+      <option>On Track</option><option>At Risk</option><option>Canceled</option>
+    </select></div>
+  <div class="filter-group"><label>Reg PIC</label>
+    <select id="f-pic"><option value="">All</option></select></div>
+  <div class="filter-group"><label>Vendor</label>
+    <select id="f-vendor"><option value="">All</option></select></div>
+  <div class="filter-group"><label>Milestone</label>
+    <select id="f-milestone"><option value="">All</option></select></div>
+  <div class="filter-group"><label>Search</label>
+    <input type="text" id="f-search" placeholder="Project name..." style="width:140px"></div>
+  <button class="btn-reset" onclick="resetFilters()">Reset</button>
+</div>
+
+<div class="legend">
+  <span style="font-size:11px;font-weight:600;color:#374151">Milestone:</span>
+  <div class="legend-item"><div class="legend-dot ms-done"></div>Done</div>
+  <div class="legend-item"><div class="legend-dot ms-in-progress"></div>In Progress</div>
+  <div class="legend-item"><div class="legend-dot ms-not-started"></div>Not Started</div>
+  <div class="legend-item"><div class="legend-dot ms-canceled"></div>Canceled</div>
+</div>
+
+<div class="row-count" id="row-count"></div>
+
+<div class="table-wrap">
+<table id="main-table">
+  <thead><tr>
+    <th>Mkt</th><th>Project</th>
+    <th style="max-width:72px;width:72px">Go-live</th>
+    <th>PPH</th>
+    <th>Vendor</th><th>Current Stage</th><th>Status</th><th>Reg PIC</th>
+    <th class="ms-th" style="min-width:270px" id="ms-th-cell">Milestones</th>
+    <th>Highlights</th>
+  </tr></thead>
+  <tbody id="table-body"></tbody>
+</table>
+</div>
+
+<script>
+const DATA  = [{"no":"1","category":"A. SOC Projects","market":"BR","project":"SP13","golive":"Mar 2027 (Phase 1)\nApr 2027 (Phase 2)","pph":"220,000","vendor_pic":"Roy","vendor":"Simba","stage":"RFQ/Quotation Check from Reg Proc.","status":"On Track","reg_pic":"Xinyang","frequency":"Daily","highlight":"Pending quotation from Damon","progress_pct":57,"done":7,"milestones":[{"short":"SS-Sup","full":"Site Selection Support","status":"done"},{"short":"SS-App","full":"Site Selection Approval","status":"done"},{"short":"RFP","full":"RFP Preparation","status":"done"},{"short":"CL-Vend","full":"Concept Layout - Vendor","status":"done"},{"short":"CL-Local","full":"Concept Layout - Local Alignment","status":"done"},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","status":"done"},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","status":"done"},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","status":"in-progress"},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","status":"in-progress"},{"short":"Appr","full":"Approval Deck","status":"not-started"},{"short":"LOI","full":"Issue LOI","status":"not-started"},{"short":"FD-Cont","full":"Final Drawing for Contract","status":"not-started"},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","status":"not-started"},{"short":"Go-live","full":"Go-live Support","status":"not-started"}]},{"no":"2","category":"A. SOC Projects","market":"ID","project":"Kosambi Mega","golive":"Dec 2026","pph":"160,000","vendor_pic":"Mark","vendor":"Damon","stage":"Site Selection Support","status":"On Track","reg_pic":"Wenkai","frequency":"If needed","highlight":"Damon is working on the concept layout","progress_pct":7,"done":0,"milestones":[{"short":"SS-Sup","full":"Site Selection Support","status":"in-progress"},{"short":"SS-App","full":"Site Selection Approval","status":"not-started"},{"short":"RFP","full":"RFP Preparation","status":"not-started"},{"short":"CL-Vend","full":"Concept Layout - Vendor","status":"not-started"},{"short":"CL-Local","full":"Concept Layout - Local Alignment","status":"in-progress"},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","status":"not-started"},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","status":"not-started"},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","status":"not-started"},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","status":"not-started"},{"short":"Appr","full":"Approval Deck","status":"not-started"},{"short":"LOI","full":"Issue LOI","status":"not-started"},{"short":"FD-Cont","full":"Final Drawing for Contract","status":"not-started"},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","status":"not-started"},{"short":"Go-live","full":"Go-live Support","status":"not-started"}]},{"no":"9","category":"A. SOC Projects","market":"ID","project":"Semarang DC","golive":"","pph":"","vendor_pic":"","vendor":"","stage":"RFP Preparation","status":"","reg_pic":"","frequency":"","highlight":"Local decide not use CBS for sorting","progress_pct":18,"done":2,"milestones":[{"short":"SS-Sup","full":"Site Selection Support","status":"done"},{"short":"SS-App","full":"Site Selection Approval","status":"done"},{"short":"RFP","full":"RFP Preparation","status":"in-progress"},{"short":"CL-Vend","full":"Concept Layout - Vendor","status":"not-started"},{"short":"CL-Local","full":"Concept Layout - Local Alignment","status":"not-started"},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","status":"not-started"},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","status":"not-started"},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","status":"not-started"},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","status":"not-started"},{"short":"Appr","full":"Approval Deck","status":"not-started"},{"short":"LOI","full":"Issue LOI","status":"not-started"},{"short":"FD-Cont","full":"Final Drawing for Contract","status":"not-started"},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","status":"not-started"},{"short":"Go-live","full":"Go-live Support","status":"not-started"}]},{"no":"4","category":"A. SOC Projects","market":"PH","project":"SOC9","golive":"Q1 2027","pph":"120,000","vendor_pic":"Roy","vendor":"Simba","stage":"Concept Layout - Local Alignment","status":"On Track","reg_pic":"Wenkai","frequency":"Weekly","highlight":"Local team is working on the business case study","progress_pct":32,"done":4,"milestones":[{"short":"SS-Sup","full":"Site Selection Support","status":"done"},{"short":"SS-App","full":"Site Selection Approval","status":"done"},{"short":"RFP","full":"RFP Preparation","status":"done"},{"short":"CL-Vend","full":"Concept Layout - Vendor","status":"done"},{"short":"CL-Local","full":"Concept Layout - Local Alignment","status":"in-progress"},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","status":"not-started"},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","status":"not-started"},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","status":"not-started"},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","status":"not-started"},{"short":"Appr","full":"Approval Deck","status":"not-started"},{"short":"LOI","full":"Issue LOI","status":"not-started"},{"short":"FD-Cont","full":"Final Drawing for Contract","status":"not-started"},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","status":"not-started"},{"short":"Go-live","full":"Go-live Support","status":"not-started"}]},{"no":"5","category":"A. SOC Projects","market":"TH","project":"SOC4","golive":"Dec 2026","pph":"180,000","vendor_pic":"Lennard","vendor":"Damon","stage":"RFQ/Quotation Check from Reg Proc.","status":"On Track","reg_pic":"James","frequency":"Daily","highlight":"Review the quotation and adjust the brand to reduce the cost","progress_pct":57,"done":7,"milestones":[{"short":"SS-Sup","full":"Site Selection Support","status":"done"},{"short":"SS-App","full":"Site Selection Approval","status":"done"},{"short":"RFP","full":"RFP Preparation","status":"done"},{"short":"CL-Vend","full":"Concept Layout - Vendor","status":"done"},{"short":"CL-Local","full":"Concept Layout - Local Alignment","status":"done"},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","status":"done"},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","status":"done"},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","status":"in-progress"},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","status":"in-progress"},{"short":"Appr","full":"Approval Deck","status":"not-started"},{"short":"LOI","full":"Issue LOI","status":"not-started"},{"short":"FD-Cont","full":"Final Drawing for Contract","status":"not-started"},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","status":"not-started"},{"short":"Go-live","full":"Go-live Support","status":"not-started"}]},{"no":"6","category":"A. SOC Projects","market":"VN","project":"North BTS","golive":"Q1 2027","pph":"280,000","vendor_pic":"Roy","vendor":"Simba","stage":"Concept Layout - Local Alignment","status":"On Track","reg_pic":"James","frequency":"Weekly","highlight":"Local team proposed to change the overall ASM layout and will design ASM on first floor and warehouse on second floor.","progress_pct":32,"done":4,"milestones":[{"short":"SS-Sup","full":"Site Selection Support","status":"done"},{"short":"SS-App","full":"Site Selection Approval","status":"done"},{"short":"RFP","full":"RFP Preparation","status":"done"},{"short":"CL-Vend","full":"Concept Layout - Vendor","status":"done"},{"short":"CL-Local","full":"Concept Layout - Local Alignment","status":"in-progress"},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","status":"not-started"},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","status":"not-started"},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","status":"not-started"},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","status":"not-started"},{"short":"Appr","full":"Approval Deck","status":"not-started"},{"short":"LOI","full":"Issue LOI","status":"not-started"},{"short":"FD-Cont","full":"Final Drawing for Contract","status":"not-started"},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","status":"not-started"},{"short":"Go-live","full":"Go-live Support","status":"not-started"}]},{"no":"7","category":"A. SOC Projects","market":"VN","project":"HCM Mega","golive":"Q1 2027","pph":"232,500","vendor_pic":"Lennard","vendor":"Simba","stage":"Final Drawing for Manufacturing","status":"On Track","reg_pic":"Alex","frequency":"Weekly","highlight":"Simba is working on final design modifications. Go-live Phase 1 on 1 Oct, Phase 2 on 1 Aug 2027.","progress_pct":89,"done":12,"milestones":[{"short":"SS-Sup","full":"Site Selection Support","status":"done"},{"short":"SS-App","full":"Site Selection Approval","status":"done"},{"short":"RFP","full":"RFP Preparation","status":"done"},{"short":"CL-Vend","full":"Concept Layout - Vendor","status":"done"},{"short":"CL-Local","full":"Concept Layout - Local Alignment","status":"done"},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","status":"done"},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","status":"done"},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","status":"done"},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","status":"done"},{"short":"Appr","full":"Approval Deck","status":"done"},{"short":"LOI","full":"Issue LOI","status":"done"},{"short":"FD-Cont","full":"Final Drawing for Contract","status":"done"},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","status":"in-progress"},{"short":"Go-live","full":"Go-live Support","status":"not-started"}]},{"no":"8","category":"A. SOC Projects","market":"VN","project":"Vinh","golive":"Nov 2026","pph":"50,000","vendor_pic":"Roy","vendor":"Simba","stage":"Detail Drawing - Local Alignment","status":"On Track","reg_pic":"Alex","frequency":"If needed","highlight":"Vendor is working on the Quotation.\nLocal team is pushing to keep Capex below 3.5M","progress_pct":46,"done":6,"milestones":[{"short":"SS-Sup","full":"Site Selection Support","status":"done"},{"short":"SS-App","full":"Site Selection Approval","status":"done"},{"short":"RFP","full":"RFP Preparation","status":"done"},{"short":"CL-Vend","full":"Concept Layout - Vendor","status":"done"},{"short":"CL-Local","full":"Concept Layout - Local Alignment","status":"done"},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","status":"done"},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","status":"in-progress"},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","status":"not-started"},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","status":"not-started"},{"short":"Appr","full":"Approval Deck","status":"not-started"},{"short":"LOI","full":"Issue LOI","status":"not-started"},{"short":"FD-Cont","full":"Final Drawing for Contract","status":"not-started"},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","status":"not-started"},{"short":"Go-live","full":"Go-live Support","status":"not-started"}]},{"no":"9","category":"A. SOC Projects","market":"TW","project":"开和仓","golive":"-","pph":"36,000","vendor_pic":"Patchy","vendor":"VI","stage":"Site Selection Support","status":"On Track","reg_pic":"Alex","frequency":"If needed","highlight":"Vendor is working on the concept drawing for local team but the site is not selected yet.","progress_pct":4,"done":0,"milestones":[{"short":"SS-Sup","full":"Site Selection Support","status":"in-progress"},{"short":"SS-App","full":"Site Selection Approval","status":"not-started"},{"short":"RFP","full":"RFP Preparation","status":"not-started"},{"short":"CL-Vend","full":"Concept Layout - Vendor","status":"not-started"},{"short":"CL-Local","full":"Concept Layout - Local Alignment","status":"not-started"},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","status":"not-started"},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","status":"not-started"},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","status":"not-started"},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","status":"not-started"},{"short":"Appr","full":"Approval Deck","status":"not-started"},{"short":"LOI","full":"Issue LOI","status":"not-started"},{"short":"FD-Cont","full":"Final Drawing for Contract","status":"not-started"},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","status":"not-started"},{"short":"Go-live","full":"Go-live Support","status":"not-started"}]},{"no":"2","category":"B. RC/LM Projects","market":"MY","project":"PEN RC","golive":"Jul 2026","pph":"22,000","vendor_pic":"Ryan","vendor":"YDT","stage":"Issue LOI","status":"On Track","reg_pic":"Xinyang","frequency":"Weekly","highlight":"Narrow Belt Sorter + Tilt-tray Sorter","progress_pct":75,"done":10,"milestones":[{"short":"SS-Sup","full":"Site Selection Support","status":"done"},{"short":"SS-App","full":"Site Selection Approval","status":"done"},{"short":"RFP","full":"RFP Preparation","status":"done"},{"short":"CL-Vend","full":"Concept Layout - Vendor","status":"done"},{"short":"CL-Local","full":"Concept Layout - Local Alignment","status":"done"},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","status":"done"},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","status":"done"},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","status":"done"},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","status":"done"},{"short":"Appr","full":"Approval Deck","status":"done"},{"short":"LOI","full":"Issue LOI","status":"in-progress"},{"short":"FD-Cont","full":"Final Drawing for Contract","status":"not-started"},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","status":"not-started"},{"short":"Go-live","full":"Go-live Support","status":"not-started"}]},{"no":"3","category":"B. RC/LM Projects","market":"MY","project":"PRK","golive":"Oct 2026","pph":"10,000","vendor_pic":"Frank","vendor":"Damon","stage":"Concept Layout - Local Alignment","status":"On Track","reg_pic":"Wenkai","frequency":"If needed","highlight":"Damon is working on the Quotation","progress_pct":54,"done":7,"milestones":[{"short":"SS-Sup","full":"Site Selection Support","status":"done"},{"short":"SS-App","full":"Site Selection Approval","status":"not-started"},{"short":"RFP","full":"RFP Preparation","status":"done"},{"short":"CL-Vend","full":"Concept Layout - Vendor","status":"done"},{"short":"CL-Local","full":"Concept Layout - Local Alignment","status":"done"},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","status":"done"},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","status":"done"},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","status":"done"},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","status":"in-progress"},{"short":"Appr","full":"Approval Deck","status":"not-started"},{"short":"LOI","full":"Issue LOI","status":"not-started"},{"short":"FD-Cont","full":"Final Drawing for Contract","status":"not-started"},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","status":"not-started"},{"short":"Go-live","full":"Go-live Support","status":"not-started"}]},{"no":"4","category":"B. RC/LM Projects","market":"TH","project":"NORC-B","golive":"-","pph":"60,000","vendor_pic":"N/A","vendor":"N/A","stage":"Site Selection Support","status":"On Track","reg_pic":"James","frequency":"If needed","highlight":"Currently in site selection phase and Reg support to design the conceptual ASM layout for all optional sites.","progress_pct":4,"done":0,"milestones":[{"short":"SS-Sup","full":"Site Selection Support","status":"in-progress"},{"short":"SS-App","full":"Site Selection Approval","status":"not-started"},{"short":"RFP","full":"RFP Preparation","status":"not-started"},{"short":"CL-Vend","full":"Concept Layout - Vendor","status":"not-started"},{"short":"CL-Local","full":"Concept Layout - Local Alignment","status":"not-started"},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","status":"not-started"},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","status":"not-started"},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","status":"not-started"},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","status":"not-started"},{"short":"Appr","full":"Approval Deck","status":"not-started"},{"short":"LOI","full":"Issue LOI","status":"not-started"},{"short":"FD-Cont","full":"Final Drawing for Contract","status":"not-started"},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","status":"not-started"},{"short":"Go-live","full":"Go-live Support","status":"not-started"}]},{"no":"5","category":"B. RC/LM Projects","market":"TH","project":"NERC-B","golive":"-","pph":"60,000","vendor_pic":"N/A","vendor":"N/A","stage":"Site Selection Support","status":"On Track","reg_pic":"James","frequency":"If needed","highlight":"Currently in site selection phase and Reg support to design the conceptual ASM layout for all optional sites.","progress_pct":4,"done":0,"milestones":[{"short":"SS-Sup","full":"Site Selection Support","status":"in-progress"},{"short":"SS-App","full":"Site Selection Approval","status":"not-started"},{"short":"RFP","full":"RFP Preparation","status":"not-started"},{"short":"CL-Vend","full":"Concept Layout - Vendor","status":"not-started"},{"short":"CL-Local","full":"Concept Layout - Local Alignment","status":"not-started"},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","status":"not-started"},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","status":"not-started"},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","status":"not-started"},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","status":"not-started"},{"short":"Appr","full":"Approval Deck","status":"not-started"},{"short":"LOI","full":"Issue LOI","status":"not-started"},{"short":"FD-Cont","full":"Final Drawing for Contract","status":"not-started"},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","status":"not-started"},{"short":"Go-live","full":"Go-live Support","status":"not-started"}]},{"no":"6","category":"B. RC/LM Projects","market":"TH","project":"SORC-A","golive":"-","pph":"60,000","vendor_pic":"N/A","vendor":"N/A","stage":"Site Selection Support","status":"On Track","reg_pic":"James","frequency":"If needed","highlight":"Currently in site selection phase and Reg support to design the conceptual ASM layout for all optional sites.","progress_pct":4,"done":0,"milestones":[{"short":"SS-Sup","full":"Site Selection Support","status":"in-progress"},{"short":"SS-App","full":"Site Selection Approval","status":"not-started"},{"short":"RFP","full":"RFP Preparation","status":"not-started"},{"short":"CL-Vend","full":"Concept Layout - Vendor","status":"not-started"},{"short":"CL-Local","full":"Concept Layout - Local Alignment","status":"not-started"},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","status":"not-started"},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","status":"not-started"},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","status":"not-started"},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","status":"not-started"},{"short":"Appr","full":"Approval Deck","status":"not-started"},{"short":"LOI","full":"Issue LOI","status":"not-started"},{"short":"FD-Cont","full":"Final Drawing for Contract","status":"not-started"},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","status":"not-started"},{"short":"Go-live","full":"Go-live Support","status":"not-started"}]},{"no":"1","category":"C. WH ASM Projects","market":"BR","project":"SP9","golive":"Oct 2026","pph":"71,000","vendor_pic":"Lennard","vendor":"Damon","stage":"RFQ/Quotation Check from Reg Proc.","status":"At Risk","reg_pic":"Xinyang","frequency":"Daily","highlight":"Reg completed quotation and drawing check. Local team Internal process delayed still pending local team confirm budget.","progress_pct":61,"done":8,"milestones":[{"short":"SS-Sup","full":"Site Selection Support","status":"done"},{"short":"SS-App","full":"Site Selection Approval","status":"done"},{"short":"RFP","full":"RFP Preparation","status":"done"},{"short":"CL-Vend","full":"Concept Layout - Vendor","status":"done"},{"short":"CL-Local","full":"Concept Layout - Local Alignment","status":"done"},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","status":"done"},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","status":"done"},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","status":"done"},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","status":"in-progress"},{"short":"Appr","full":"Approval Deck","status":"not-started"},{"short":"LOI","full":"Issue LOI","status":"not-started"},{"short":"FD-Cont","full":"Final Drawing for Contract","status":"not-started"},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","status":"not-started"},{"short":"Go-live","full":"Go-live Support","status":"not-started"}]},{"no":"2","category":"C. WH ASM Projects","market":"CNCB","project":"Shenying","golive":"","pph":"","vendor_pic":"N/A","vendor":"N/A","stage":"Concept Layout - Local Alignment","status":"On Track","reg_pic":"James","frequency":"If needed","highlight":"CNCB team are studying the suitable machine and technology to sort the light parcel","progress_pct":32,"done":4,"milestones":[{"short":"SS-Sup","full":"Site Selection Support","status":"done"},{"short":"SS-App","full":"Site Selection Approval","status":"done"},{"short":"RFP","full":"RFP Preparation","status":"done"},{"short":"CL-Vend","full":"Concept Layout - Vendor","status":"done"},{"short":"CL-Local","full":"Concept Layout - Local Alignment","status":"in-progress"},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","status":"not-started"},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","status":"not-started"},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","status":"not-started"},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","status":"not-started"},{"short":"Appr","full":"Approval Deck","status":"not-started"},{"short":"LOI","full":"Issue LOI","status":"not-started"},{"short":"FD-Cont","full":"Final Drawing for Contract","status":"not-started"},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","status":"not-started"},{"short":"Go-live","full":"Go-live Support","status":"not-started"}]},{"no":"3","category":"C. WH ASM Projects","market":"VN","project":"VNVL-WH","golive":"Sep 2026","pph":"10,000","vendor_pic":"Roy","vendor":"Simba","stage":"Concept Layout - Local Alignment","status":"On Track","reg_pic":"Wenkai","frequency":"If needed","highlight":"Narrow belt sort for WH outbound","progress_pct":32,"done":4,"milestones":[{"short":"SS-Sup","full":"Site Selection Support","status":"done"},{"short":"SS-App","full":"Site Selection Approval","status":"done"},{"short":"RFP","full":"RFP Preparation","status":"done"},{"short":"CL-Vend","full":"Concept Layout - Vendor","status":"done"},{"short":"CL-Local","full":"Concept Layout - Local Alignment","status":"in-progress"},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","status":"not-started"},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","status":"not-started"},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","status":"not-started"},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","status":"not-started"},{"short":"Appr","full":"Approval Deck","status":"not-started"},{"short":"LOI","full":"Issue LOI","status":"not-started"},{"short":"FD-Cont","full":"Final Drawing for Contract","status":"not-started"},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","status":"not-started"},{"short":"Go-live","full":"Go-live Support","status":"not-started"}]},{"no":"1","category":"Completed","market":"TH","project":"MFME","golive":"","pph":"40,000","vendor_pic":"Ryan","vendor":"YDT","stage":"Site Selection Support","status":"Canceled","reg_pic":"Xinyang","frequency":"If needed","highlight":"Semi-Auto Conveyor + DWS + Tilt-tray","progress_pct":7,"done":1,"milestones":[{"short":"SS-Sup","full":"Site Selection Support","status":"done"},{"short":"SS-App","full":"Site Selection Approval","status":"canceled"},{"short":"RFP","full":"RFP Preparation","status":"not-started"},{"short":"CL-Vend","full":"Concept Layout - Vendor","status":"not-started"},{"short":"CL-Local","full":"Concept Layout - Local Alignment","status":"not-started"},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","status":"not-started"},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","status":"not-started"},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","status":"not-started"},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","status":"not-started"},{"short":"Appr","full":"Approval Deck","status":"not-started"},{"short":"LOI","full":"Issue LOI","status":"not-started"},{"short":"FD-Cont","full":"Final Drawing for Contract","status":"not-started"},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","status":"not-started"},{"short":"Go-live","full":"Go-live Support","status":"not-started"}]}];
+const STATS = {"total":17,"on_track":15,"at_risk":1,"canceled":1,"completed":1,"markets":["BR","CNCB","ID","MY","PH","TH","TW","VN"],"reg_pics":["Alex","James","Wenkai","Xinyang"],"categories":["A. SOC Projects","B. RC/LM Projects","C. WH ASM Projects","Completed"],"vendors":["Simba","Damon","YDT","VI"],"generated":"24 Apr 2026, 19:00","ms_pipeline":[{"short":"SS-Sup","full":"Site Selection Support","count":5},{"short":"SS-App","full":"Site Selection Approval","count":0},{"short":"RFP","full":"RFP Preparation","count":1},{"short":"CL-Vend","full":"Concept Layout - Vendor","count":0},{"short":"CL-Local","full":"Concept Layout - Local Alignment","count":5},{"short":"DD-BOM","full":"Detail Drawing \u0026 BOM - Vendor","count":0},{"short":"DD-Local","full":"Detail Drawing - Local Alignment","count":1},{"short":"DD-Reg","full":"Detail Drawing - Reg Alignment","count":2},{"short":"RFQ","full":"RFQ/Quotation Check from Reg Proc.","count":4},{"short":"Appr","full":"Approval Deck","count":0},{"short":"LOI","full":"Issue LOI","count":1},{"short":"FD-Cont","full":"Final Drawing for Contract","count":0},{"short":"FD-Mfg","full":"Final Drawing for Manufacturing","count":1},{"short":"Go-live","full":"Go-live Support","count":0}],"pic_counts":[{"name":"James","count":6},{"name":"Wenkai","count":4},{"name":"Alex","count":3},{"name":"Xinyang","count":3}],"vendor_counts":[{"name":"Simba","count":6},{"name":"Damon","count":4},{"name":"YDT","count":1},{"name":"VI","count":1}],"na_reg_pic":1,"na_vendor":5};
+
+document.getElementById("gen-date").textContent     = STATS.generated;
+document.getElementById("gen-mkts").textContent     = STATS.markets.join(" \u00b7 ");
+document.getElementById("kpi-total").textContent     = STATS.total;
+document.getElementById("kpi-ontrack").textContent   = STATS.on_track;
+document.getElementById("kpi-atrisk").textContent    = STATS.at_risk;
+document.getElementById("kpi-completed").textContent = STATS.completed;
+
+// Milestone pipeline – vertical bars, left→right
+(function() {
+  const KEY = ["DD-Reg", "RFQ", "Appr"];
+  const container = document.getElementById("pipeline-stages");
+  const maxCount = Math.max(1, ...STATS.ms_pipeline.map(s => s.count));
+  STATS.ms_pipeline.forEach(s => {
+    const isZero = s.count === 0;
+    const isKey  = KEY.includes(s.short);
+    const barPct = isZero ? 3 : Math.max(5, Math.round(s.count / maxCount * 100));
+    const div = document.createElement("div");
+    div.className = "cp-stage" + (isKey ? " key-stage" : "");
+    div.setAttribute("data-tip", s.full + ": " + s.count + " project" + (s.count !== 1 ? "s" : "") + " in progress");
+    div.style.cursor = "pointer";
+    div.innerHTML =
+      `<div class="cp-count${isZero ? " zero" : ""}${isKey ? " key" : ""}">${s.count}</div>` +
+      `<div class="cp-bar-area"><div class="cp-bar${isZero ? " zero" : ""}${isKey ? " key" : ""}" style="height:${barPct}%"></div></div>` +
+      `<div class="cp-baseline"></div>` +
+      `<div class="cp-name-area"><div class="cp-name${isKey ? " key" : ""}">${s.full}</div></div>`;
+    div.addEventListener("click", () => {
+      document.getElementById("f-milestone").value = s.short;
+      applyFilters();
+      requestAnimationFrame(() => {
+        highlightAllRows();
+        document.getElementById("main-table").scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+    container.appendChild(div);
+  });
+})();
+
+function addOptions(id, arr) {
+  const s = document.getElementById(id);
+  arr.forEach(v => { const o = document.createElement("option"); o.value = o.textContent = v; s.appendChild(o); });
+}
+addOptions("f-market",   STATS.markets);
+addOptions("f-category", STATS.categories);
+addOptions("f-pic",      STATS.reg_pics);
+addOptions("f-vendor",   STATS.vendors);
+
+// Milestone filter — show short code + full name
+(function() {
+  const sel = document.getElementById("f-milestone");
+  STATS.ms_pipeline.forEach(s => {
+    const o = document.createElement("option");
+    o.value = s.short;
+    o.textContent = s.short + "  \u2014  " + s.full;
+    sel.appendChild(o);
+  });
+})();
+
+// Reg PIC chips + N/A box
+(function() {
+  const el = document.getElementById("pic-chips");
+  STATS.pic_counts.forEach(p => {
+    const chip = document.createElement("span");
+    chip.className = "pr-chip";
+    chip.title = "Click to filter by " + p.name;
+    chip.innerHTML = `<span class="chip-cnt">${p.count}</span><span class="chip-name">${p.name}</span>`;
+    chip.addEventListener("click", () => {
+      document.getElementById("f-pic").value = p.name;
+      applyFilters();
+      requestAnimationFrame(() => {
+        highlightAllRows();
+        document.getElementById("main-table").scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+    el.appendChild(chip);
+  });
+  document.getElementById("na-pic-cnt").textContent = STATS.na_reg_pic;
+  if (!STATS.na_reg_pic) document.getElementById("na-pic-box").style.display = "none";
+})();
+
+// Vendor chips + N/A box
+(function() {
+  const el = document.getElementById("vendor-chips");
+  STATS.vendor_counts.forEach(v => {
+    const chip = document.createElement("span");
+    chip.className = "pr-chip";
+    chip.title = "Click to filter by " + v.name;
+    chip.innerHTML = `<span class="chip-cnt">${v.count}</span><span class="chip-name">${v.name}</span>`;
+    chip.addEventListener("click", () => {
+      document.getElementById("f-vendor").value = v.name;
+      applyFilters();
+      requestAnimationFrame(() => {
+        highlightAllRows();
+        document.getElementById("main-table").scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+    el.appendChild(chip);
+  });
+  document.getElementById("na-vend-cnt").textContent = STATS.na_vendor;
+  if (!STATS.na_vendor) document.getElementById("na-vend-box").style.display = "none";
+})();
+
+// Milestone column header — phase labels aligned over dot groups
+// Dot=14px, gap=3px → grp widths: 5*14+4*3=82px, 5*14+4*3=82px, 4*14+3*3=65px
+// ms-group-sep margin: 10px each side → separator gap = 20px
+(function() {
+  const th = document.getElementById("ms-th-cell");
+  const hdr = document.createElement("div");
+  hdr.className = "ms-phase-hdr";
+  const PHASES = [
+    { label: "Concept Detail",   w: 82 },
+    { label: "Detail Design",    w: 82 },
+    { label: "Contract Drawing", w: 65 },
+  ];
+  PHASES.forEach((ph, i) => {
+    if (i > 0) {
+      const sp = document.createElement("div");
+      sp.className = "ms-ph-sep";
+      sp.style.width = "20px"; // matches 2 × 10px margin of ms-group-sep
+      hdr.appendChild(sp);
+    }
+    const lbl = document.createElement("div");
+    lbl.className = "ms-ph-lbl";
+    lbl.style.width = ph.w + "px";
+    lbl.textContent = ph.label;
+    hdr.appendChild(lbl);
+  });
+  th.appendChild(hdr);
+})();
+
+// At-risk cards — clickable: scroll to + highlight table row
+const arSec = document.getElementById("atrisk-section");
+const arBox = document.getElementById("atrisk-cards");
+const atRisk = DATA.filter(p => p.status === "At Risk");
+if (!atRisk.length) { arSec.style.display = "none"; }
+else atRisk.forEach(p => {
+  const card = document.createElement("div");
+  card.className = "atrisk-card";
+  card.style.cursor = "pointer";
+  card.setAttribute("title", "Click to jump to project in table");
+  card.innerHTML = `<div class="c-mkt">${p.market}</div>
+    <div class="c-proj">${p.project}</div>
+    <div class="c-note">${p.highlight || "\u2014"}</div>
+    <div style="font-size:10px;color:#92400e;margin-top:6px">&#8595; Jump to row</div>`;
+  card.addEventListener("click", () => scrollToProject(p.project));
+  arBox.appendChild(card);
+});
+
+// Key Focus Stage — compact boxes + expandable detail
+const _KS_STAGES = [
+  { short: "DD-Reg", full: "Detail Drawing - Reg Alignment",     note: null,                                   alwaysShow: false },
+  { short: "RFQ",    full: "RFQ/Quotation Check from Reg Proc.", note: null,                                   alwaysShow: false },
+  { short: "Appr",   full: "Approval Deck",                      note: "Projects ready for Ryan to audit.",    alwaysShow: true  }
+];
+const _ksData = {};
+let _ksActive = null;
+
+(function() {
+  const row = document.getElementById("ks-box-row");
+  _KS_STAGES.forEach(ks => {
+    const projs = DATA.filter(p =>
+      p.category !== "Completed" &&
+      p.milestones.some(m => m.short === ks.short && m.status === "in-progress")
+    );
+    if (!projs.length && !ks.alwaysShow) return;
+    _ksData[ks.short] = { ...ks, projs };
+
+    const projNames = projs.length
+      ? projs.map(p => p.market + " · " + p.project).join("<br>")
+      : "<em style='color:#94a3b8'>No projects currently at this stage</em>";
+
+    const noteHtml = ks.note
+      ? `<span class="ks-note" style="display:inline-block;margin-top:5px">${ks.note}</span>`
+      : "";
+
+    const box = document.createElement("div");
+    box.className = "ks-box";
+    box.id = "ks-box-" + ks.short;
+    box.innerHTML =
+      `<div class="ks-box-top">` +
+        `<span class="ks-label">${ks.short}</span>` +
+        `<span class="ks-box-cnt${projs.length === 0 ? " zero" : ""}">${projs.length}</span>` +
+      `</div>` +
+      `<div class="ks-box-name">${ks.full}</div>` +
+      `<div class="ks-box-projs">${projNames}</div>` +
+      `${noteHtml}` +
+      `<div class="ks-box-arrow">&#9660; Click for details</div>`;
+    box.addEventListener("click", () => toggleKsDetail(ks.short));
+    row.appendChild(box);
+  });
+})();
+
+function toggleKsDetail(short) {
+  const panel = document.getElementById("ks-detail-panel");
+  const boxEl = document.getElementById("ks-box-" + short);
+  document.querySelectorAll(".ks-box").forEach(b => b.classList.remove("active"));
+
+  if (_ksActive === short) {
+    panel.style.display = "none";
+    _ksActive = null;
+    return;
+  }
+  _ksActive = short;
+  boxEl.classList.add("active");
+
+  const ks = _ksData[short];
+  const noteHtml = ks.note ? `<span class="ks-note">${ks.note}</span>` : "";
+  const cards = ks.projs.map(p =>
+    `<div class="ks-card">
+      <div class="c-mkt">${p.market}</div>
+      <div class="c-proj">${p.project}</div>
+      <div class="c-note">
+        Reg PIC: <strong>${p.reg_pic || "\u2014"}</strong> &nbsp;&middot;&nbsp; Go-live: ${p.golive || "\u2014"}<br>
+        Vendor: ${p.vendor || "\u2014"} &nbsp;&middot;&nbsp;
+        <span style="color:${p.status==="At Risk"?"var(--amber)":"var(--green)"}">${p.status || "\u2014"}</span>
+      </div>
+      ${p.highlight ? `<div class="ks-highlight">${p.highlight}</div>` : ""}
+    </div>`).join("");
+  const emptyHtml = !ks.projs.length
+    ? `<div class="ks-empty">No projects currently at this stage.</div>` : "";
+
+  panel.className = "ks-detail-panel open";
+  panel.innerHTML =
+    `<div class="ks-detail-hdr">` +
+      `<span class="ks-label">${short}</span>` +
+      `<span class="ks-full">${ks.full}</span>` +
+      `<span class="ks-n">${ks.projs.length} project${ks.projs.length !== 1 ? "s" : ""}</span>` +
+      `${noteHtml}` +
+    `</div>` +
+    `<div class="ks-cards">${cards}${emptyHtml}</div>`;
+  panel.style.display = "block";
+  panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function scrollToProject(projName) {
+  // Make sure all rows are visible (reset filters)
+  resetFilters();
+  // Wait a tick for DOM to re-render, then find and highlight
+  requestAnimationFrame(() => {
+    const rows = document.querySelectorAll("#table-body tr[data-proj]");
+    let target = null;
+    rows.forEach(r => { if (r.getAttribute("data-proj") === projName) target = r; });
+    if (!target) return;
+    // Remove any existing highlight
+    document.querySelectorAll(".row-highlight").forEach(r => r.classList.remove("row-highlight"));
+    // Highlight and scroll
+    target.classList.add("row-highlight");
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    // Flash effect: remove highlight after 3 s
+    setTimeout(() => target.classList.remove("row-highlight"), 3000);
+  });
+}
+
+function msHtml(ms) {
+  const CLS = {"done":"ms-done","in-progress":"ms-in-progress","not-started":"ms-not-started","canceled":"ms-canceled"};
+  const GROUPS = [
+    { label: "Concept Detail",   items: ms.slice(0, 5)  },
+    { label: "Detail Design",    items: ms.slice(5, 10) },
+    { label: "Contract Drawing", items: ms.slice(10)    },
+  ];
+  return '<div class="ms-groups-row">' +
+    GROUPS.map((g, i) =>
+      (i > 0 ? '<div class="ms-group-sep"></div>' : '') +
+      '<div class="ms-group">' +
+        '<div class="ms-g-dots">' +
+          g.items.map(m => `<span class="ms ${CLS[m.status]||"ms-not-started"}" data-tip="${m.full}"></span>`).join("") +
+        '</div>' +
+      '</div>'
+    ).join("") +
+  '</div>';
+}
+
+function badge(s) {
+  const m = {"On Track":"b-ontrack","At Risk":"b-atrisk","Canceled":"b-canceled"};
+  return `<span class="badge ${m[s]||"b-default"}">${s||"&ndash;"}</span>`;
+}
+
+// Per-phase progress: returns [pct1, pct2, pct3] for Concept / Detail / Contract
+function phaseProgress(ms) {
+  const slices = [ms.slice(0,5), ms.slice(5,10), ms.slice(10)];
+  return slices.map(ph => {
+    const done = ph.filter(m => m.status === "done").length;
+    const wip  = ph.filter(m => m.status === "in-progress").length;
+    return Math.round((done + wip * 0.5) / ph.length * 100);
+  });
+}
+
+function renderTable(rows) {
+  const tb = document.getElementById("table-body");
+  tb.innerHTML = "";
+  let lastCat = null, n = 0;
+  rows.forEach(p => {
+    if (p.category !== lastCat) {
+      lastCat = p.category;
+      tb.innerHTML += `<tr class="cat-row"><td colspan="10">${p.category}</td></tr>`;
+    }
+    const pph = p.pph || "—";
+    const pp  = phaseProgress(p.milestones);
+    tb.innerHTML += `<tr class="${p.category==="Completed"?"completed-row":""}" data-proj="${p.project}">
+      <td><span class="mkt">${p.market}</span></td>
+      <td style="max-width:160px;min-width:120px">
+        <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${p.project}">${p.project}</div>
+        <div class="tri-bar">
+          <div class="tri-seg seg-c"><div class="tri-fill" style="width:${pp[0]}%"></div></div>
+          <div class="tri-seg seg-d"><div class="tri-fill" style="width:${pp[1]}%"></div></div>
+          <div class="tri-seg seg-k"><div class="tri-fill" style="width:${pp[2]}%"></div></div>
+        </div>
+      </td>
+      <td style="max-width:72px;width:72px;white-space:normal;font-size:11px;line-height:1.3">${p.golive||"—"}</td>
+      <td style="white-space:nowrap">${pph}</td>
+      <td style="white-space:nowrap">${p.vendor||"—"}</td>
+      <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${p.stage}">${p.stage||"—"}</td>
+      <td>${badge(p.status)}</td>
+      <td style="white-space:nowrap">${p.reg_pic||"—"}</td>
+      <td>${msHtml(p.milestones)}</td>
+      <td class="hl-cell">${p.highlight||""}</td>
+    </tr>`;
+    n++;
+  });
+  document.getElementById("row-count").textContent =
+    `Showing ${n} project${n!==1?"s":""}`;
+}
+
+function applyFilters() {
+  const mkt  = document.getElementById("f-market").value;
+  const cat  = document.getElementById("f-category").value;
+  const sta  = document.getElementById("f-status").value;
+  const pic  = document.getElementById("f-pic").value;
+  const vend = document.getElementById("f-vendor").value;
+  const ms   = document.getElementById("f-milestone").value;
+  const srch = document.getElementById("f-search").value.toLowerCase();
+  const naP  = pic  === "__NA__";
+  const naV  = vend === "__NA__";
+  renderTable(DATA.filter(p =>
+    (!mkt  || p.market   === mkt)  &&
+    (!cat  || p.category === cat)  &&
+    (!sta  || p.status   === sta)  &&
+    (!pic  || (naP ? (!p.reg_pic || p.reg_pic === "N/A") : p.reg_pic === pic))  &&
+    (!vend || (naV ? (!p.vendor  || p.vendor  === "N/A") : p.vendor  === vend)) &&
+    (!ms   || p.milestones.some(m => m.short === ms && m.status === "in-progress")) &&
+    (!srch || p.project.toLowerCase().includes(srch))
+  ));
+}
+
+function highlightAllRows() {
+  document.querySelectorAll(".row-highlight").forEach(r => r.classList.remove("row-highlight"));
+  const rows = document.querySelectorAll("#table-body tr[data-proj]");
+  rows.forEach(r => r.classList.add("row-highlight"));
+  setTimeout(() => rows.forEach(r => r.classList.remove("row-highlight")), 3000);
+}
+
+function filterNA(type) {
+  resetFilters();
+  const selId = type === "pic" ? "f-pic" : "f-vendor";
+  const sel = document.getElementById(selId);
+  // Ensure __NA__ option exists (select won't hold a value with no matching option)
+  if (!sel.querySelector('option[value="__NA__"]')) {
+    const o = document.createElement("option");
+    o.value = "__NA__"; o.textContent = "N/A";
+    sel.appendChild(o);
+  }
+  sel.value = "__NA__";
+  applyFilters();
+  requestAnimationFrame(() => {
+    highlightAllRows();
+    document.getElementById("main-table").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+}
+
+function resetFilters() {
+  ["f-market","f-category","f-status","f-pic","f-vendor","f-milestone"].forEach(id =>
+    document.getElementById(id).value = "");
+  document.getElementById("f-search").value = "";
+  applyFilters();
+}
+
+["f-market","f-category","f-status","f-pic","f-vendor","f-milestone"].forEach(id =>
+  document.getElementById(id).addEventListener("change", applyFilters));
+document.getElementById("f-search").addEventListener("input", applyFilters);
+
+renderTable(DATA);
+</script>
+</body>
+</html>
